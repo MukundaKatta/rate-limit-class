@@ -76,9 +76,12 @@ pub struct RateLimitInfo {
 
 fn parse_retry_after(headers: &HashMap<String, String>) -> Option<Duration> {
     let value = lookup_ci(headers, "retry-after")?;
-    if let Ok(secs) = value.parse::<f64>() {
-        if secs >= 0.0 {
-            return Some(Duration::from_secs_f64(secs));
+    if let Ok(secs) = value.trim().parse::<f64>() {
+        // `try_from_secs_f64` rejects negative, NaN, infinite, and
+        // out-of-range values, so a malformed or hostile header (e.g.
+        // `1e400`) yields `None` instead of panicking the caller.
+        if let Ok(duration) = Duration::try_from_secs_f64(secs) {
+            return Some(duration);
         }
     }
     // HTTP-date case (RFC 7231) — we don't parse dates without a dep; users

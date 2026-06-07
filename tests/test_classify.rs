@@ -5,7 +5,10 @@ use rate_limit_class::{
 use std::collections::HashMap;
 
 fn h(items: &[(&str, &str)]) -> HashMap<String, String> {
-    items.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    items
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 #[test]
@@ -53,10 +56,7 @@ fn openai_rpm_from_body() {
 
 #[test]
 fn openai_kind_from_headers_fallback() {
-    let headers = h(&[
-        ("retry-after", "1"),
-        ("x-ratelimit-remaining-tokens", "0"),
-    ]);
+    let headers = h(&[("retry-after", "1"), ("x-ratelimit-remaining-tokens", "0")]);
     let info = classify_openai(429, &headers, None).unwrap();
     assert_eq!(info.kind, Some(RateLimitKind::TokensPerMinute));
 }
@@ -89,7 +89,10 @@ fn dispatch_picks_anthropic_via_header_prefix() {
 
 #[test]
 fn dispatch_picks_openai_via_header_prefix() {
-    let headers = h(&[("x-ratelimit-remaining-requests", "0"), ("retry-after", "2")]);
+    let headers = h(&[
+        ("x-ratelimit-remaining-requests", "0"),
+        ("retry-after", "2"),
+    ]);
     let info = classify_headers(429, &headers, None).unwrap();
     assert_eq!(info.provider, Provider::OpenAI);
 }
@@ -116,7 +119,10 @@ fn dispatch_returns_none_for_unrecognized() {
 
 #[test]
 fn retry_after_handles_fractional_seconds() {
-    let headers = h(&[("retry-after", "0.5"), ("anthropic-ratelimit-tokens-remaining", "0")]);
+    let headers = h(&[
+        ("retry-after", "0.5"),
+        ("anthropic-ratelimit-tokens-remaining", "0"),
+    ]);
     let info = classify_anthropic(429, &headers, None).unwrap();
     assert_eq!(info.retry_after.unwrap().as_millis(), 500);
 }
@@ -130,4 +136,37 @@ fn case_insensitive_headers() {
     let info = classify_anthropic(429, &headers, None).unwrap();
     assert_eq!(info.retry_after.unwrap().as_secs(), 15);
     assert_eq!(info.kind, Some(RateLimitKind::TokensPerMinute));
+}
+
+#[test]
+fn retry_after_out_of_range_does_not_panic() {
+    // A malformed or hostile `Retry-After` (here, `1e400` parses to f64::INFINITY,
+    // and `1e30` overflows `Duration`) must yield `None`, not panic the caller.
+    for bad in ["1e400", "1e30", "inf", "NaN"] {
+        let headers = h(&[
+            ("retry-after", bad),
+            ("anthropic-ratelimit-tokens-remaining", "0"),
+        ]);
+        let info = classify_anthropic(429, &headers, None).unwrap();
+        assert!(
+            info.retry_after.is_none(),
+            "retry-after {bad:?} should not produce a Duration"
+        );
+        // Classification of the kind still works regardless of the bad header.
+        assert_eq!(info.kind, Some(RateLimitKind::TokensPerMinute));
+    }
+}
+
+#[test]
+fn retry_after_negative_is_ignored() {
+    let headers = h(&[("retry-after", "-5")]);
+    let info = classify_anthropic(429, &headers, None).unwrap();
+    assert!(info.retry_after.is_none());
+}
+
+#[test]
+fn retry_after_trims_surrounding_whitespace() {
+    let headers = h(&[("retry-after", "  30  ")]);
+    let info = classify_anthropic(429, &headers, None).unwrap();
+    assert_eq!(info.retry_after.unwrap().as_secs(), 30);
 }
